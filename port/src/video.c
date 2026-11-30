@@ -16,6 +16,9 @@ static uint16_t g_pixels[SCREEN_MAX_W * SCREEN_MAX_H];
 static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex;
+static SDL_sem *g_sem_full, *g_sem_free, *g_sem_init;
+static SDL_Thread *g_thread;
+static int present_thread(void *arg);
 static int g_fullscreen;
 static int g_surf_h = 480;      /* the surface's height: below a 16:9 picture it stays black */
 int g_alt_return = 1;
@@ -48,12 +51,13 @@ int video_init(int headless, char *err, int errsize)
 #endif
     g_win = SDL_CreateWindow("OpenMotoRacer", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                              g_scr_w * 2, g_scr_h * 2, SDL_WINDOW_RESIZABLE);
-    if (g_win)
-        g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
-    if (g_ren) {
-        SDL_RenderSetLogicalSize(g_ren, 640, 480);
-        g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
-                                  g_scr_w, g_scr_h);
+    if (g_win) {
+        g_sem_full = SDL_CreateSemaphore(0);
+        g_sem_free = SDL_CreateSemaphore(2);
+        g_sem_init = SDL_CreateSemaphore(0);
+        g_thread = SDL_CreateThread(present_thread, "present", 0);
+        if (g_thread)
+            SDL_SemWait(g_sem_init);
     }
     if (!g_tex) {
         snprintf(err, errsize, "No window: %s", SDL_GetError());
@@ -271,21 +275,79 @@ static void present_mister(void)
 }
 #endif
 
+/* ponytail: libmali uploads an RGB565 texture in 17 ms, RGBA from a lookup table in 8 ms; the
+   upload and the swap run in their own thread so the game draws the next picture meanwhile.
+   Two snapshots of the screen: the game is at most one picture ahead (one more picture of delay). */
+typedef struct { int w, h; uint16_t px[SCREEN_MAX_W * SCREEN_MAX_H]; } Snap;
+static Snap g_snap[2];
+static int g_snap_i, g_quit;
+
+static int present_thread(void *arg)
+{
+    static uint32_t lut[65536];
+    int i = 0, x, y;
+    (void)arg;
+    g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
+    if (g_ren) {
+        SDL_RenderSetLogicalSize(g_ren, 640, 480);
+        g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                  g_scr_w, g_scr_h);
+    }
+    SDL_SemPost(g_sem_init);
+    for (x = 0; x < 65536; x++)         /* RGB565 -> RGBA bytes */
+        lut[x] = 0xff000000u | (uint32_t)((x & 0x1f) * 255 / 31) << 16
+                 | (uint32_t)((x >> 5 & 0x3f) * 255 / 63) << 8 | (uint32_t)((x >> 11) * 255 / 31);
+    for (;;) {
+        Snap *sn = &g_snap[i];
+        SDL_Rect r;
+        void *px;
+        int pitch;
+        SDL_SemWait(g_sem_full);
+        if (g_quit)
+            break;
+        r.x = r.y = 0, r.w = sn->w, r.h = sn->h;
+        if (g_tex && SDL_LockTexture(g_tex, &r, &px, &pitch) == 0) {
+            for (y = 0; y < sn->h; y++) {
+                const uint16_t *src = sn->px + y * sn->w;
+                uint32_t *dst = (uint32_t *)((char *)px + y * pitch);
+                for (x = 0; x < sn->w; x++)
+                    dst[x] = lut[src[x]];
+            }
+            SDL_UnlockTexture(g_tex);
+            SDL_RenderClear(g_ren);
+            SDL_RenderCopy(g_ren, g_tex, &r, 0);
+            SDL_RenderPresent(g_ren);
+        }
+        SDL_SemPost(g_sem_free);
+        i ^= 1;
+    }
+    if (g_tex)
+        SDL_DestroyTexture(g_tex);
+    if (g_ren)
+        SDL_DestroyRenderer(g_ren);
+    g_tex = 0, g_ren = 0;
+    return 0;
+}
+
 void video_present(void)
 {
+    Snap *sn;
+    int y;
 #ifdef MISTER_HYBRID
     if (g_win && mister_on()) {
         present_mister();
         return;
     }
 #endif
-    if (!g_tex)
+    if (!g_thread || !g_tex)
         return;
-    SDL_Rect r = { 0, 0, g_scr_w, g_surf_h };
-    SDL_UpdateTexture(g_tex, &r, g_screen, g_pitch * 2);
-    SDL_RenderClear(g_ren);
-    SDL_RenderCopy(g_ren, g_tex, &r, 0);
-    SDL_RenderPresent(g_ren);
+    SDL_SemWait(g_sem_free);
+    sn = &g_snap[g_snap_i];
+    sn->w = g_scr_w, sn->h = g_surf_h;
+    for (y = 0; y < g_surf_h; y++)
+        memcpy(sn->px + y * g_scr_w, g_screen + y * g_pitch, (size_t)g_scr_w * 2);
+    g_snap_i ^= 1;
+    SDL_SemPost(g_sem_full);
 }
 
 /* what a player must see: a program started from an icon has no stderr to read */
@@ -386,10 +448,12 @@ int video_fullscreen_kept(void)
 
 void video_quit(void)
 {
-    if (g_tex)
-        SDL_DestroyTexture(g_tex);
-    if (g_ren)
-        SDL_DestroyRenderer(g_ren);
+    if (g_thread) {
+        g_quit = 1;
+        SDL_SemPost(g_sem_full);
+        SDL_WaitThread(g_thread, 0);
+        g_thread = 0;
+    }
     if (g_win)
         SDL_DestroyWindow(g_win);
 }
