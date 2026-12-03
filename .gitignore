@@ -21,3 +21,11 @@ __pycache__/
 /Moto Racer CD/
 # helper agents' working copies
 /.claude/
+# Android: SDL2's source (put there by hand) and the build
+/android/SDL2/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
+/android/icon-res/

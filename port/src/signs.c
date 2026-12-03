@@ -77,8 +77,8 @@ void signs_step(float dt, int kind)
 void signs_draw(void)
 {
     int i, k;
-    float sx = (float)(g_scr_w * 0.0015625), sy = (float)(g_scr_h * (1.0 / 480.0));
-    float ox = (float)(g_scr_w - 1) - 320.0f * sx;
+    float sx = (float)(video_base_w() * 0.0015625), sy = (float)(g_scr_h * (1.0 / 480.0));
+    float ox = (float)(g_scr_w - 1 - (g_scr_w - video_base_w()) / 2) - 320.0f * sx;
     float oy = (float)(g_scr_h - 1) - 400.0f * sy;
     for (i = 0; i < SIGNS; i++) {
         static int pts[SIGN_POINTS][2];

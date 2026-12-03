@@ -3,7 +3,11 @@
 #include <stdint.h>
 
 /* The game's screen: 16-bit RGB565 (NOTES §4.3). The menus are 640x480. */
+#ifdef __ANDROID__
+#define SCREEN_MAX_W 1280       /* a race fills a wide screen: more to the sides */
+#else
 #define SCREEN_MAX_W 640
+#endif
 #define SCREEN_MAX_H 480
 
 extern uint16_t *g_screen;     /* the back surface the game draws on (0x624f5c) */
@@ -48,5 +52,11 @@ extern int g_hud_top, g_hud_bottom;     /* the OSD's HUD margins, in this screen
 #define g_hud_top 0
 #define g_hud_bottom 0
 #endif
+
+/* the race's width for a screen w x h: as wide as the display's shape (Android; else w) */
+int video_wide_w(int w, int h);
+/* the 4:3 width the picture's focal length and layout go by (g_scr_w but on a wide screen) */
+int video_base_w(void);
+struct SDL_Renderer *video_renderer(void);
 
 #endif

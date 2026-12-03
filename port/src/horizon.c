@@ -225,11 +225,11 @@ void horizon_draw(const float c[3][3], const float t[3], float cam_y, int offset
     th = g_rect[0][3] - g_rect[0][1] + 1;
     if (behaviour_cd())         /* 0x41a956: the corner itself, a pixel less: the tiles overlap */
         tw = g_rect[0][2], th = g_rect[0][3];
-    k = (g_scr_w - 1) * 6 / 640;
+    k = (video_base_w() - 1) * 6 / 640;
     p = TWO_PI / k;
     r = ym - ftol(ym / p) * p;
     m = ftol(2 * tw * (r / p));
-    x = -(2 * tw + m);
+    x = -(2 * tw + m) + (g_scr_w - video_base_w()) / 2;     /* (the middle as at 4:3) */
     /* y: a ground point FAR ahead and cam_y below, turned by the pitch alone */
     i = ftol(phi * K);
     cf = g_cos[i & 0x3fff];

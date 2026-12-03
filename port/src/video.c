@@ -1,6 +1,9 @@
 /* The window: the 16-bit screen handed to SDL as an RGB565 texture, kept 4:3. */
 #include "prof.h"
 #include "video.h"
+#ifdef __ANDROID__
+#include "touch.h"
+#endif
 #include "mister.h"
 #include <SDL.h>
 #ifdef __ARM_NEON
@@ -53,7 +56,7 @@ int video_init(int headless, char *err, int errsize)
     if (g_ren) {
         SDL_RenderSetLogicalSize(g_ren, 640, 480);
         g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
-                                  g_scr_w, g_scr_h);
+                                  SCREEN_MAX_W, SCREEN_MAX_H);
     }
     if (!g_tex) {
         snprintf(err, errsize, "No window: %s", SDL_GetError());
@@ -70,10 +73,43 @@ void video_set_size(int w, int h, int view_h)
     g_scr_h = view_h;
     g_surf_h = h;
     memset(g_pixels, 0, sizeof g_pixels);
+#ifdef __ANDROID__
+    if (g_ren)
+        SDL_RenderSetLogicalSize(g_ren, w, h);
+#endif
 }
+
+int video_wide_w(int w, int h)
+{
+#ifdef __ANDROID__
+    int ow, oh, r;
+    if (g_ren && SDL_GetRendererOutputSize(g_ren, &ow, &oh) == 0 && oh > 0 && ow > oh) {
+        r = (ow * h / oh) & ~1;
+        if (r > w)
+            return r < SCREEN_MAX_W ? r : SCREEN_MAX_W;
+    }
+#endif
+    (void)h;
+    return w;
+}
+
+int video_base_w(void)
+{
+#ifdef __ANDROID__
+    return g_surf_h * 4 / 3;
+#else
+    return g_scr_w;
+#endif
+}
+
+struct SDL_Renderer *video_renderer(void) { return g_ren; }
 
 void video_mouse(int *x, int *y)
 {
+#ifdef __ANDROID__
+    (void)x, (void)y;           /* the logical size is the picture's own */
+    return;
+#endif
     *x = *x * g_scr_w / SCREEN_MAX_W;
     *y = *y * g_surf_h / SCREEN_MAX_H;
 }
@@ -285,6 +321,9 @@ void video_present(void)
     SDL_UpdateTexture(g_tex, &r, g_screen, g_pitch * 2);
     SDL_RenderClear(g_ren);
     SDL_RenderCopy(g_ren, g_tex, &r, 0);
+#ifdef __ANDROID__
+    touch_draw(g_ren);
+#endif
     SDL_RenderPresent(g_ren);
 }
 

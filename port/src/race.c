@@ -41,13 +41,16 @@
 #include "racekeys.h"
 #include "trackmap.h"
 #include "video.h"
+#ifdef __ANDROID__
+#include "touch.h"
+#endif
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define FOCAL ((float)(g_scr_w * 394 / 640))    /* 0x6d20c4: 0x4592a0's, 394 at 640x480 (build/trackcap) */
+#define FOCAL ((float)(video_base_w() * 394 / 640))    /* 0x6d20c4: 0x4592a0's, 394 at 640x480 (build/trackcap) */
 
 Rider g_rider[RIDERS];
 int g_racing;
@@ -114,7 +117,7 @@ static void screen_set(void)
 #endif
     g_new_screen = 0;
     g_screen_mode = m;
-    video_set_size(w[m], h[m], g_mode169 ? w[m] / 16 * 9 : h[m]);
+    video_set_size(video_wide_w(w[m], h[m]), h[m], g_mode169 ? w[m] / 16 * 9 : h[m]);
     r3d_screen();
     text_clear();
     hud_screen();
@@ -462,6 +465,10 @@ static int inputs(int ms)
                     p->turbo_pressed = 1;
             }
         }
+#ifdef __ANDROID__
+        if (g_control == 1 && touch_steer() != 0x8000)  /* the screen's stick, recorded too */
+            g_joy_x = touch_steer();
+#endif
         replay_record(ms, g_keys[g_player] | g_joy_keys, p->turbo_held, p->turbo_pressed,
                       g_joy_x, g_joy_y);        /* 0x4577f0 */
     }
@@ -1237,7 +1244,7 @@ static int near_the_view(const float c[3][3], const float eye[3], const float p[
     }
     if (ahead <= -2048.0 || ahead - g_land.detail[0][g_detail] >= 2048.0)
         return 0;
-    x = 0.6 * camera_zoom();
+    x = 0.6 * camera_zoom() * g_scr_w / video_base_w();      /* (a wide screen sees more) */
     len = sqrt(1.0 + x * x);
     y = (ahead - x * across) / len;
     if (y <= -2048.0)
