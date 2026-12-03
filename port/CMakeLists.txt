@@ -15,9 +15,11 @@ add_compile_options(-Wall -Wextra -O2 -fwrapv -ffp-contract=off -fsigned-char)  
 # OpenScreamer has them) are others' code, taken as it is: their warnings are not ours to mend
 set_source_files_properties(src/third_party/decoders.c PROPERTIES COMPILE_OPTIONS "-w")
 
-# SDL2, linked dynamically
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED sdl2)
+# SDL2, linked dynamically (Android: built from source, android/SDL2)
+if(NOT ANDROID)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL2 REQUIRED sdl2)
+endif()
 
 set(OMR_SOURCES
   src/main.c
@@ -46,7 +48,12 @@ set(OMR_SOURCES
 # framework's, linked statically with its "mister" drivers; src/mister.c is what the core adds.
 # The sums stay exact (no -ffast-math): the races and replays must be the PC's.
 option(MISTER_HYBRID "Build for the MiSTer hybrid core (needs SDL2 with the MiSTer drivers)" OFF)
-if(MISTER_HYBRID)
+if(ANDROID)
+  # SDLActivity loads libSDL2.so and libmain.so
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../android/SDL2 SDL2)
+  add_library(main SHARED ${OMR_SOURCES} src/touch.c)
+  target_link_libraries(main PRIVATE SDL2::SDL2 m)
+elseif(MISTER_HYBRID)
   add_executable(openmotoracer ${OMR_SOURCES} src/mister.c)
   target_compile_definitions(openmotoracer PRIVATE MISTER_HYBRID=1 R3D_TWO=1)
   target_include_directories(openmotoracer PRIVATE ${SDL2_STATIC_INCLUDE_DIRS})

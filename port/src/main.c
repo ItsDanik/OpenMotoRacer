@@ -19,6 +19,9 @@
 #include "input.h"
 #include "joy.h"
 #include "pad.h"
+#ifdef __ANDROID__
+#include "touch.h"
+#endif
 #include "prof.h"
 #ifdef OMR_PROF
 void prof_frame(void);
@@ -237,7 +240,7 @@ static int vk_of(SDL_Keycode k)
     case SDLK_LSHIFT: case SDLK_RSHIFT: return VK_SHIFT;
     case SDLK_LCTRL: case SDLK_RCTRL: return VK_CONTROL;
     case SDLK_LALT: case SDLK_RALT: return VK_MENU;
-    case SDLK_ESCAPE: return VK_ESCAPE;
+    case SDLK_ESCAPE: case SDLK_AC_BACK: return VK_ESCAPE;   /* (Android's Back) */
     case SDLK_SPACE: return VK_SPACE;
     case SDLK_PAGEUP: return VK_PRIOR;
     case SDLK_PAGEDOWN: return VK_NEXT;
@@ -346,7 +349,7 @@ int main(int argc, char **argv)
     int perf;
     const char *data = getenv("OMR_DATA"), *home = getenv("OMR_HOME"), *shot = 0, *env, *script = getenv("OMR_INPUT");
     char err[512], shotbuf[512];
-    int shot_frames = 0, frame, i, page = 25, forced_screen = -1, no_sound;
+    int shot_frames = 0, frame, tap = 0, tap_up = 0, i, page = 25, forced_screen = -1, no_sound;
 
     perf = getenv("OMR_PERF") != 0;
     no_sound = getenv("OMR_NOSOUND") != 0;
@@ -399,6 +402,11 @@ int main(int argc, char **argv)
             return mister_exit_code();
         data = dir;
     }
+#endif
+#ifdef __ANDROID__
+    /* Back reaches the game as a key (its Escape) instead of closing the activity */
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
         fail(SDL_GetError(), 1);
@@ -479,7 +487,28 @@ int main(int argc, char **argv)
     for (frame = 0; !g_quit; frame++) {
         Uint64 perf_start = perf ? SDL_GetPerformanceCounter() : 0;
         SDL_Event e;
+        /* a finger arrives where it was not: the button under it is known only after a frame,
+           so a tap's press is given then, and its release a frame after that */
+        if (tap == 1 || (tap == 2 && tap_up)) {
+            menu_mouse_button(1, tap == 1);
+            dialog_mouse_button(1, tap == 1);
+            tap = tap == 1 ? 2 : 0;
+        }
+#ifdef __ANDROID__
+        touch_frame();
+#endif
         while (SDL_PollEvent(&e)) {
+#ifdef __ANDROID__
+            touch_event(video_renderer(), &e);
+            if (e.type == SDL_APP_WILLENTERBACKGROUND)
+                touch_release();
+            /* the race's buttons have the fingers: no mouse from them */
+            if (touch_active()
+                && ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID)
+                    || ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
+                        && e.button.which == SDL_TOUCH_MOUSEID)))
+                continue;
+#endif
             switch (e.type) {
             case SDL_QUIT:
                 g_quit = 1;
@@ -533,7 +562,11 @@ int main(int argc, char **argv)
             }
             case SDL_MOUSEBUTTONDOWN:
             case SDL_MOUSEBUTTONUP:
-                if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT) {
+                if (e.button.which == SDL_TOUCH_MOUSEID) {
+                    tap_up = e.type == SDL_MOUSEBUTTONUP;
+                    if (!tap_up)
+                        tap = 1;
+                } else if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT) {
                     menu_mouse_button(e.button.button == SDL_BUTTON_LEFT,
                                       e.type == SDL_MOUSEBUTTONDOWN);
                     dialog_mouse_button(e.button.button == SDL_BUTTON_LEFT,
